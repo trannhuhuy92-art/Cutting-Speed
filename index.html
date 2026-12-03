@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Cutting Data">
+<meta name="theme-color" content="#ffd84a">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<title>Cutting Data</title>
+<style>
+/* VOICE: shop-floor tool, blunt and fast to read with gloves on
+   IDEA: a machinist's pocket speed & feed card
+   PICTURE: the live S and F, huge, on a yellow slab at the top
+   COLOUR+TYPE: white / ink #101418 / signal yellow #ffd84a, Manrope
+   LAYOUT: one column on phone: tabs, result slab, inputs, surface finish, limits */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#101418);--ink:light-dark(#101418,#eef1f4);--mut:light-dark(#5b6670,#9aa6b1);--line:light-dark(#dfe3e7,#2a323a);--fld:light-dark(#f4f6f8,#182027);--y:#ffd84a;--yi:#101418;--red:light-dark(#c62828,#ff6b6b);--blue:light-dark(#1f5fbf,#7fb0ff)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:560px;margin:0 auto;padding:max(16px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(40px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<style>
+h1{font-size:30px;line-height:1.05;margin:4px 0 12px;font-weight:800}
+h2{font-size:20px;margin:22px 0 4px;font-weight:800}
+.tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:12px}
+.tabs button{min-height:46px;border:2px solid var(--ink);background:transparent;color:var(--ink);font:700 16px -apple-system,system-ui,sans-serif;border-radius:10px;cursor:pointer}
+.tabs button[aria-selected=true]{background:var(--ink);color:var(--bg)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+</style>
+<h1>Cutting data</h1>
+<div class="tabs" role="tablist">
+  <button id="t-mill" role="tab" aria-selected="true" data-m="mill">Milling</button>
+  <button id="t-turn" role="tab" aria-selected="false" data-m="turn">Turning</button>
+  <button id="t-drill" role="tab" aria-selected="false" data-m="drill">Drill / Tap</button>
+</div>
+
+<style>
+.slab{background:var(--y);color:var(--yi);border-radius:16px;padding:14px 16px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:4px 12px;transition:background .2s}
+.slab.bad{background:#ff8a80}
+.k{font-size:13px;font-weight:700;opacity:.75}
+.big{font-size:clamp(34px,11vw,52px);font-weight:800;line-height:1.05;white-space:nowrap;font-variant-numeric:tabular-nums}
+.sub{font-size:14px;font-weight:600;white-space:nowrap}
+.code{grid-column:1/-1;display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap}
+.code code{font:700 16px ui-monospace,Menlo,monospace;background:rgba(0,0,0,.08);padding:6px 10px;border-radius:8px}
+.code button{min-height:40px;border:0;border-radius:8px;background:var(--yi);color:#ffd84a;font:700 14px -apple-system,system-ui,sans-serif;padding:0 14px;cursor:pointer}
+.warn{margin:10px 0 0;padding:0;list-style:none;font-size:14px;font-weight:600;color:var(--red)}
+.warn li{margin:2px 0}
+</style>
+<section class="slab" id="slab" aria-live="polite">
+  <div><div class="k">S (rpm)</div><div class="big" id="rS">0</div><div class="sub" id="rS2"></div></div>
+  <div><div class="k" id="rFk">F (mm/min)</div><div class="big" id="rF">0</div><div class="sub" id="rF2"></div></div>
+  <div class="code"><code id="rCode">S0 F0.</code><button id="copy" type="button">Copy</button><span class="sub" id="copied"></span></div>
+</section>
+<ul class="warn" id="warn"></ul>
+
+<style>
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;margin-top:16px}
+.f label{display:block;font-size:13px;font-weight:700;color:var(--mut);margin-bottom:3px}
+.f input,.f select{width:100%;min-height:48px;font:700 19px -apple-system,system-ui,sans-serif;color:var(--ink);background:var(--fld);border:2px solid var(--line);border-radius:10px;padding:6px 10px;font-variant-numeric:tabular-nums}
+.f select{font-size:16px}
+.f.master input{border-color:var(--ink)}
+.f.calc input{color:var(--blue)}
+.f.full{grid-column:1/-1}
+.hint{font-size:13px;color:var(--mut);margin:10px 0 0}
+.hint b{color:var(--ink)}
+.out{margin-top:12px;border-top:1px solid var(--line);padding-top:10px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;font-size:15px}
+.out span:nth-child(even){font-weight:700;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+</style>
+<form id="form" autocomplete="off"><div class="grid" id="fields"></div></form>
+<p class="hint">Bold border = value you typed. Blue = calculated. Type <b>Vc</b> to get S, or type <b>S</b> to get Vc. Type <b>fz/f</b> to get F, or type <b>F</b> to get fz/f.</p>
+<div class="out" id="out"></div>
+
+<style>
+.rough{margin-top:6px;border:2px solid var(--ink);border-radius:16px;padding:12px 14px}
+.rres{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}
+.rres div{background:var(--fld);border-radius:10px;padding:8px 10px}
+.rres b{display:block;font-size:clamp(22px,7vw,30px);line-height:1.1;font-variant-numeric:tabular-nums;white-space:nowrap}
+.rres span{font-size:12px;font-weight:700;color:var(--mut)}
+.rres i{display:block;font-style:normal;font-size:14px;font-weight:700;color:var(--mut);font-variant-numeric:tabular-nums;white-space:nowrap}
+.rnote{font-size:13px;color:var(--mut);margin:10px 0 0}
+.rtarget{margin-top:10px;font-size:15px;font-weight:600}
+.rtarget b{font-variant-numeric:tabular-nums}
+</style>
+<h2 id="rTitle">Surface finish (theoretical)</h2>
+<section class="rough" id="rough">
+  <div class="grid" id="rFields" style="margin-top:0"></div>
+  <div class="rres">
+    <div><span>Ra (µm)</span><b id="qRa">–</b><i id="qRaI">– µin</i></div>
+    <div><span>Rz / Rt (µm)</span><b id="qRz">–</b><i id="qRzI">– µin</i></div>
+    <div><span>N grade</span><b id="qN">–</b></div>
+  </div>
+  <div class="rtarget" id="qT"></div>
+  <p class="rnote" id="qNote"></p>
+</section>
+
+<style>
+details{margin-top:18px;border:2px solid var(--line);border-radius:12px;padding:4px 14px}
+summary{min-height:44px;display:flex;align-items:center;font-weight:700;cursor:pointer}
+.reset{margin:12px 0 8px;min-height:44px;width:100%;border:2px solid var(--ink);background:transparent;color:var(--ink);border-radius:10px;font:700 15px -apple-system,system-ui,sans-serif;cursor:pointer}
+.foot{font-size:13px;color:var(--mut);margin-top:14px}
+</style>
+<details>
+  <summary>Machine limits</summary>
+  <div class="grid" style="margin-top:4px">
+    <div class="f"><label for="maxS">Max spindle (rpm)</label><input id="maxS" type="number" inputmode="numeric" value="15000"></div>
+    <div class="f"><label for="maxF">Max feed (mm/min)</label><input id="maxF" type="number" inputmode="numeric" value="12000"></div>
+  </div>
+  <button class="reset" id="reset" type="button">Clear all inputs, back to defaults</button>
+</details>
+<p class="foot">S = Vc·1000 / (π·D) · Milling F = S·fz·Z · Turning/drilling F = S·f · Tapping F = S·P · Turning Rz = f² / (8·r) · Ra ≈ Rz / 4 · 1 µm = 39.37 µin.</p>
+
+</div>
+<script>
+{
+const PI=Math.PI;
+const M={
+ mill:{fields:[
+   ['D','Tool diameter D (mm)',10],['Z','Flutes Z',4],
+   ['Vc','Vc (m/min)',100],['n','S (rpm)',0],
+   ['fz','fz (mm/tooth)',0.05],['Vf','F (mm/min)',0],
+   ['ap','ap (mm), optional',0],['ae','ae / stepover (mm), optional',0]]},
+ turn:{fields:[
+   ['D','Workpiece OD (mm)',50],['nmax','G50 max S (rpm)',3000],
+   ['Vc','Vc (m/min)',150],['n','S (rpm)',0],
+   ['f','f (mm/rev)',0.15],['Vf','F (mm/min)',0],
+   ['ap','ap (mm), optional',0],['L','Cut length L (mm), optional',0]]},
+ drill:{fields:[
+   ['D','Drill diameter D (mm)',8],['P','Thread pitch P (mm), tap only, 0 = drill',0],
+   ['Vc','Vc (m/min)',60],['n','S (rpm)',0],
+   ['f','f (mm/rev)',0.12],['Vf','F (mm/min)',0],
+   ['L','Hole depth (mm), optional',0]]}
+};
+// surface finish inputs per mode
+const RF={
+ mill:{type:'flat',r:0.8,RaT:0,u:'um'},
+ turn:{r:0.8,RaT:0,u:'um'}
+};
+const st={mode:'mill',v:{},sm:{},fm:{},rf:JSON.parse(JSON.stringify(RF))};
+const store={get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+const saved=store.get('cdc2');
+for(const m in M){st.v[m]={};M[m].fields.forEach(([k,,d])=>st.v[m][k]=d);st.sm[m]='Vc';st.fm[m]='f'}
+if(saved&&saved.v){st.mode=saved.mode||'mill';for(const m in M){Object.assign(st.v[m],saved.v[m]||{});st.sm[m]=(saved.sm||{})[m]||'Vc';st.fm[m]=(saved.fm||{})[m]||'f'}if(saved.rf)for(const m in RF)Object.assign(st.rf[m],saved.rf[m]||{})}
+const $=id=>document.getElementById(id);
+const num=x=>{const v=parseFloat(String(x).replace(',','.'));return isFinite(v)?v:0};
+const fmt=(x,d)=>isFinite(x)&&x>0?(+x.toFixed(d)).toString():'';
+const limS=()=>num($('maxS').value)||15000, limF=()=>num($('maxF').value)||12000;
+if(saved&&saved.maxS)$('maxS').value=saved.maxS; if(saved&&saved.maxF)$('maxF').value=saved.maxF;
+// ISO 1302 N grades by Ra (µm)
+const NG=[[0.025,'N1'],[0.05,'N2'],[0.1,'N3'],[0.2,'N4'],[0.4,'N5'],[0.8,'N6'],[1.6,'N7'],[3.2,'N8'],[6.3,'N9'],[12.5,'N10'],[25,'N11'],[50,'N12']];
+const ngrade=ra=>{for(const [v,n] of NG)if(ra<=v*1.0001)return n;return '>N12'};
+let res={};
+
+function render(){
+  const m=st.mode;
+  document.querySelectorAll('.tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.m===m));
+  $('fields').innerHTML=M[m].fields.map(([k,l])=>`<div class="f${k==='L'||(m==='drill'&&k==='P')?' full':''}" id="w-${k}" data-full="${k==='L'||(m==='drill'&&k==='P')?1:0}"><label for="i-${k}">${l}</label><input id="i-${k}" data-k="${k}" type="text" inputmode="decimal"></div>`).join('');
+  const showR=m!=='drill';
+  $('rTitle').hidden=!showR;$('rough').hidden=!showR;
+  if(m==='mill'){
+    $('rFields').innerHTML=`<div class="f full"><label for="q-type">Tool / surface</label><select id="q-type" data-q="type">
+      <option value="flat">End mill, side wall (feed marks)</option>
+      <option value="ball">Ball nose, floor (stepover scallop)</option>
+      <option value="insert">Face mill / insert with corner radius r</option></select></div>
+      <div class="f" id="wq-r"><label for="q-r">Corner radius r (mm)</label><input id="q-r" data-q="r" type="text" inputmode="decimal"></div>
+      <div class="f"><label for="q-RaT">Target Ra, optional</label><input id="q-RaT" data-q="RaT" type="text" inputmode="decimal"></div>
+      <div class="f"><label for="q-u">Target unit</label><select id="q-u" data-q="u"><option value="um">µm</option><option value="uin">µin</option></select></div>`;
+  }else if(m==='turn'){
+    $('rFields').innerHTML=`<div class="f"><label for="q-r">Nose radius r (mm)</label><input id="q-r" data-q="r" type="text" inputmode="decimal"></div>
+      <div class="f"><label for="q-RaT">Target Ra, optional</label><input id="q-RaT" data-q="RaT" type="text" inputmode="decimal"></div>
+      <div class="f"><label for="q-u">Target unit</label><select id="q-u" data-q="u"><option value="um">µm</option><option value="uin">µin</option></select></div>`;
+  }else $('rFields').innerHTML='';
+  if(showR){const q=st.rf[m];for(const k in q){const el=$('q-'+k);if(el)el.value=q[k]||''}}
+  calc(null);
+}
+
+function calc(edited){
+  const m=st.mode,v=st.v[m];
+  if(edited==='Vc'||edited==='n')st.sm[m]=edited;
+  if(edited==='fz'||edited==='f'||edited==='Vf')st.fm[m]=edited==='Vf'?'Vf':'f';
+  const D=num(v.D),Z=m==='mill'?Math.max(1,num(v.Z)):1;
+  const tap=m==='drill'&&num(v.P)>0;
+  if(tap){v.f=num(v.P);st.fm[m]='f'}
+  let n,Vc;
+  if(st.sm[m]==='Vc'){Vc=num(v.Vc);n=D>0?Vc*1000/(PI*D):0;v.n=n}else{n=num(v.n);Vc=PI*D*n/1000;v.Vc=Vc}
+  const fk=m==='mill'?'fz':'f';
+  let fv=num(v[fk]),Vf;
+  if(st.fm[m]==='f'){Vf=n*fv*Z;v.Vf=Vf}else{Vf=num(v.Vf);fv=n>0?Vf/(n*Z):0;v[fk]=fv}
+  const dec={D:3,Z:0,Vc:1,n:0,fz:4,f:4,Vf:1,ap:2,ae:2,L:2,P:3,nmax:0};
+  M[m].fields.forEach(([k])=>{const el=$('i-'+k);if(!el)return;
+    const calcd=(k==='n'&&st.sm[m]==='Vc')||(k==='Vc'&&st.sm[m]==='n')||(k==='Vf'&&st.fm[m]==='f')||(k===fk&&st.fm[m]==='Vf')||(tap&&k==='f');
+    const isMaster=['Vc','n','fz','f','Vf'].includes(k)&&!calcd;
+    const w=$('w-'+k);w.className='f'+(w.dataset.full==='1'?' full':'')+(calcd?' calc':'')+(isMaster?' master':'');
+    el.readOnly=tap&&k==='f';
+    if(k!==edited)el.value=typeof v[k]==='number'?(calcd?fmt(v[k],dec[k]):String(v[k])):(v[k]??'');
+  });
+  const S=Math.round(n),warn=[],out=[];
+  $('rS').textContent=S.toLocaleString('en-US');
+  $('rS2').textContent='Vc '+(fmt(Vc,1)||0)+' m/min';
+  const FF=x=>{const r=Math.round(x*10)/10;return Number.isInteger(r)?r+'.':String(r)};
+  if(m==='turn'){
+    $('rFk').textContent='F (mm/rev)';$('rF').textContent=fmt(fv,3)||'0';$('rF2').textContent=(fmt(Vf,0)||0)+' mm/min';
+    const nmax=num(v.nmax);
+    $('rCode').textContent=`G96 S${fmt(Vc,0)||0} M03  G50 S${nmax||0}  G99 F${fmt(fv,3)||0}`;
+    if(nmax>0&&n>nmax)warn.push(`S ${S} exceeds G50 S${nmax}: spindle is held at ${nmax} rpm, real Vc only ${fmt(PI*D*nmax/1000,1)} m/min at Ø${fmt(D,2)}.`);
+  }else{
+    $('rFk').textContent='F (mm/min)';$('rF').textContent=Math.round(Vf).toLocaleString('en-US');
+    $('rF2').textContent=m==='mill'?`fz ${fmt(fv,4)||0} · ${fmt(fv*Z,3)||0} mm/rev`:`f ${fmt(fv,3)||0} mm/rev`;
+    $('rCode').textContent=tap?`M29 S${S}  G84 F${FF(Vf)}`:`S${S} M03  F${FF(Vf)}`;
+  }
+  if(S>limS())warn.push(`S ${S} exceeds machine limit ${limS()} rpm.`);
+  if(m!=='turn'&&Vf>limF())warn.push(`F ${Math.round(Vf)} exceeds machine limit ${limF()} mm/min.`);
+  if(D<=0)warn.push('Enter a diameter.');
+  if(tap)warn.push(`Tapping: F must equal S × P = ${S} × ${fmt(num(v.P),3)}. Do not set F separately.`);
+  $('warn').innerHTML=warn.map(w=>`<li>${w}</li>`).join('');
+  $('slab').classList.toggle('bad',warn.some(w=>w.includes('exceeds')));
+  const ap=num(v.ap),ae=num(v.ae),L=num(v.L);
+  if(m==='mill'){out.push(['Feed per rev',(fmt(fv*Z,3)||0)+' mm/rev']);if(ap>0&&ae>0)out.push(['Metal removal rate Q',fmt(ap*ae*Vf/1000,1)+' cm³/min']);if(ae>0&&D>0)out.push(['ae / D',fmt(ae/D*100,0)+' %'])}
+  if(m==='turn'){if(ap>0)out.push(['Metal removal rate Q',fmt(Vc*ap*fv,1)+' cm³/min']);if(L>0&&Vf>0)out.push(['Time per pass',fmt(L/Vf*60,1)+' s'])}
+  if(m==='drill'&&L>0&&Vf>0)out.push(['Time to full depth',fmt(L/Vf*60,1)+' s']);
+  $('out').innerHTML=out.map(([a,b])=>`<span>${a}</span><span>${b}</span>`).join('');
+  res={D,Z,fv,ae};
+  rough();
+  store.set('cdc2',{mode:st.mode,v:st.v,sm:st.sm,fm:st.fm,rf:st.rf,maxS:$('maxS').value,maxF:$('maxF').value});
+}
+
+// theoretical roughness: peak height h (mm) -> Rz (µm); Ra ≈ Rz/4
+function rough(){
+  const m=st.mode;if(m==='drill')return;
+  const q=st.rf[m],r=num(q.r),uin=q.u==='uin',RaIn=num(q.RaT),RaT=uin?RaIn/39.37:RaIn,{D,fv,ae}=res,R=D/2;
+  const tl=RaIn>0?`Ra ${RaIn} ${uin?'µin':'µm'}`:'';
+  let h=NaN,note='',tgt='';
+  const RzT=RaT*4/1000; // target peak height in mm
+  if(m==='turn'){
+    if(r>0&&fv>0)h=fv*fv/(8*r);
+    note='Turning: Rz = f² / (8·r). Real finish is usually 1.5–2× worse (tool wear, vibration, built-up edge, low Vc).';
+    if(!(r>0))note='Enter the insert nose radius r to get the finish.';
+    if(RaT>0&&r>0)tgt=`Max feed for ${tl}: <b>f ≤ ${fmt(Math.sqrt(8*r*RzT),3)} mm/rev</b>`;
+  }else{
+    $('wq-r').hidden=q.type!=='insert';
+    if(q.type==='flat'){
+      if(R>0&&fv>0)h=fv*fv/(8*R);
+      note='End mill side wall: feed marks h = fz² / (8·R), R = D/2. Runout of the tool adds directly to this.';
+      if(RaT>0&&R>0)tgt=`Max fz for ${tl}: <b>fz ≤ ${fmt(Math.sqrt(8*R*RzT),4)} mm/tooth</b>`;
+    }else if(q.type==='ball'){
+      if(R>0&&ae>0&&ae<2*R)h=R-Math.sqrt(R*R-ae*ae/4);
+      const hf=R>0&&fv>0?fv*fv/(8*R):0;
+      if(isFinite(h)&&hf>h)h=hf;
+      note='Ball nose floor: scallop h = R − √(R² − (ae/2)²) from stepover ae (enter ae above). Feed-direction marks fz²/(8R) are also checked; the larger one is shown.';
+      if(!(ae>0))note='Enter ae (stepover) in the fields above to get the scallop height.';
+      if(RaT>0&&R>0&&RzT<R)tgt=`Max stepover for ${tl}: <b>ae ≤ ${fmt(2*Math.sqrt(R*R-(R-RzT)**2),3)} mm</b>`;
+    }else{
+      if(r>0&&fv>0)h=fv*fv/(8*r);
+      note='Face mill / insert: Rz = fz² / (8·r). Wiper inserts finish much better than this; axial runout between inserts makes it worse.';
+      if(!(r>0))note='Enter the insert corner radius r.';
+      if(RaT>0&&r>0)tgt=`Max fz for ${tl}: <b>fz ≤ ${fmt(Math.sqrt(8*r*RzT),4)} mm/tooth</b>`;
+    }
+  }
+  if(isFinite(h)&&h>0){const Rz=h*1000,Ra=Rz/4;$('qRz').textContent=Rz<10?Rz.toFixed(2):Rz.toFixed(1);$('qRa').textContent=Ra<10?Ra.toFixed(2):Ra.toFixed(1);$('qN').textContent=ngrade(Ra);$('qRaI').textContent=Math.round(Ra*39.37)+' µin';$('qRzI').textContent=Math.round(Rz*39.37)+' µin'}
+  else{$('qRz').textContent='–';$('qRa').textContent='–';$('qN').textContent='–';$('qRaI').textContent='– µin';$('qRzI').textContent='– µin'}
+  $('qT').innerHTML=tgt;$('qNote').textContent=note;
+}
+
+$('fields').addEventListener('input',e=>{const k=e.target.dataset.k;if(!k)return;st.v[st.mode][k]=e.target.value;calc(k)});
+$('rFields').addEventListener('input',e=>{const k=e.target.dataset.q;if(!k)return;st.rf[st.mode][k]=e.target.value;calc(null)});
+$('rFields').addEventListener('change',e=>{const k=e.target.dataset.q;if(!k)return;st.rf[st.mode][k]=e.target.value;calc(null)});
+document.querySelectorAll('.tabs button').forEach(b=>b.addEventListener('click',()=>{st.mode=b.dataset.m;render()}));
+['maxS','maxF'].forEach(id=>$(id).addEventListener('input',()=>calc(null)));
+$('form').addEventListener('submit',e=>e.preventDefault());
+$('reset').addEventListener('click',()=>{try{localStorage.removeItem('cdc2')}catch(e){}for(const m in M){M[m].fields.forEach(([k,,d])=>st.v[m][k]=d);st.sm[m]='Vc';st.fm[m]='f'}st.rf=JSON.parse(JSON.stringify(RF));$('maxS').value=15000;$('maxF').value=12000;render()});
+$('copy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText($('rCode').textContent);$('copied').textContent='Copied'}catch(e){$('copied').textContent='Copy blocked, write it down'}setTimeout(()=>$('copied').textContent='',1800)});
+render();
+}
+</script>
+<script>if('serviceWorker' in navigator){window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}))}</script>
+</body>
+</html>
