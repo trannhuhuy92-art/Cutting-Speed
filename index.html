@@ -32,8 +32,8 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,
 <style>
 h1{font-size:30px;line-height:1.05;margin:4px 0 12px;font-weight:800}
 h2{font-size:20px;margin:22px 0 4px;font-weight:800}
-.tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:12px}
-.tabs button{min-height:46px;border:2px solid var(--ink);background:transparent;color:var(--ink);font:700 16px -apple-system,system-ui,sans-serif;border-radius:10px;cursor:pointer}
+.tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-bottom:12px}
+.tabs button{min-height:46px;border:2px solid var(--ink);background:transparent;color:var(--ink);padding:2px 4px;line-height:1.15;font:700 15px -apple-system,system-ui,sans-serif;border-radius:10px;cursor:pointer}
 .tabs button[aria-selected=true]{background:var(--ink);color:var(--bg)}
 button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
 </style>
@@ -42,7 +42,9 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
   <button id="t-mill" role="tab" aria-selected="true" data-m="mill">Milling</button>
   <button id="t-turn" role="tab" aria-selected="false" data-m="turn">Turning</button>
   <button id="t-drill" role="tab" aria-selected="false" data-m="drill">Drill / Tap</button>
+  <button id="t-gcode" role="tab" aria-selected="false" data-m="gcode">G-code</button>
 </div>
+<div id="calcView">
 
 <style>
 .slab{background:var(--y);color:var(--yi);border-radius:16px;padding:14px 16px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:4px 12px;transition:background .2s}
@@ -120,9 +122,139 @@ summary{min-height:44px;display:flex;align-items:center;font-weight:700;cursor:p
 <p class="foot">S = Vc·1000 / (π·D) · Milling F = S·fz·Z · Turning/drilling F = S·f · Tapping F = S·P · Turning Rz = f² / (8·r) · Ra ≈ Rz / 4 · 1 µm = 39.37 µin.</p>
 
 </div>
+
+<style>
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:4px 0 10px}
+.seg button{min-height:44px;border:2px solid var(--line);background:var(--fld);color:var(--ink);font:700 15px inherit;font-family:inherit;border-radius:10px;cursor:pointer}
+.seg button[aria-pressed=true]{border-color:var(--ink);background:var(--y);color:var(--yi)}
+#gq{width:100%;min-height:46px;font:600 16px inherit;font-family:inherit;color:var(--ink);background:var(--fld);border:2px solid var(--line);border-radius:10px;padding:6px 12px}
+.gnote{font-size:13px;color:var(--mut);margin:8px 0 10px}
+.gl details{margin:0;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:0}
+.gl summary{min-height:48px;display:grid;grid-template-columns:7.2em minmax(0,1fr);gap:10px;align-items:center;font-weight:600;cursor:pointer;list-style:none}
+.gl summary::-webkit-details-marker{display:none}
+.gl summary b{font:800 15px ui-monospace,Menlo,monospace;white-space:nowrap}
+.gl .gb{padding:0 0 14px}
+.gl .gb p{margin:0 0 8px;font-size:15px}
+.gl .lab{font-size:12px;font-weight:700;color:var(--mut);margin:8px 0 3px}
+.gl pre{margin:0;background:var(--fld);border-left:4px solid var(--y);border-radius:6px;padding:8px 10px;font:600 14px/1.45 ui-monospace,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.gl h3{font-size:14px;margin:16px 0 4px;color:var(--mut)}
+.gempty{color:var(--mut);padding:12px 0}
+</style>
+<section id="gView" hidden>
+  <div class="seg"><button type="button" id="g-mill" aria-pressed="true">Milling (Fanuc M)</button><button type="button" id="g-turn" aria-pressed="false">Turning (Fanuc T)</button></div>
+  <input id="gq" type="search" placeholder="Search code or name, e.g. G83, tap, thread" aria-label="Search codes">
+  <p class="gnote">Standard Fanuc 0i / 31i, lathe G-code system A. Tap a code to see format, use and example. M-codes and options vary by machine builder: check your machine manual.</p>
+  <div class="gl" id="gList"></div>
+</section>
+
+</div>
 <script>
 {
 const PI=Math.PI;
+const GC={
+mill:[
+['G00','Rapid positioning','G00 X_ Y_ Z_','Moves at rapid traverse. Axes may move independently (dog-leg path), so clear the part in Z first.','G00 G90 G54 X0. Y0.\nG00 Z5.'],
+['G01','Linear interpolation','G01 X_ Y_ Z_ F_','Straight cutting move at feed F (mm/min under G94).','G01 Z-5. F200.\nG01 X50. F500.'],
+['G02','Circular interpolation CW','G02 X_ Y_ I_ J_ F_   or   G02 X_ Y_ R_ F_','Clockwise arc in the active plane (G17 = XY). I/J are incremental from the arc start to the centre. Use I/J for a full circle; R cannot do 360°.','G17 G02 X20. Y0. I10. J0. F300.\nG02 X0. Y0. I-10. J0. (full circle)'],
+['G03','Circular interpolation CCW','G03 X_ Y_ I_ J_ F_   or   G03 X_ Y_ R_ F_','Counter-clockwise arc. Same rules as G02. A Z word with G17 makes a helix.','G03 X10. Y10. R10. F300.\nG03 X0. Y0. Z-2. I-5. J0. (helical)'],
+['G04','Dwell','G04 P_ (ms, no decimal)   or   G04 X_ (s)','Pauses for a set time, e.g. at the bottom of a pocket or spot face.','G04 P500 (0.5 s)\nG04 X1.5 (1.5 s)'],
+['G09','Exact stop (one block)','G09 G01 X_ Y_ F_','Decelerates to a full stop at the end of this block only, giving a sharp corner.','G09 G01 X50. F800.'],
+['G10','Programmable data input','G10 L2 P_ X_ Y_ Z_ (work offset)\nG10 L10 P_ R_ (tool length geometry)','Writes offsets from the program. L2 = G54–G59 (P1–P6), L10/L11 = length geometry/wear, L12/L13 = radius geometry/wear.','G10 L2 P1 X-250. Y-150. Z-300. (G54)\nG10 L10 P5 R120.5 (H5 = 120.5)'],
+['G15 / G16','Polar coordinates cancel / on','G16 … X=radius Y=angle … G15','With G16 active, X is the radius and Y the angle in the XY plane. Handy for bolt circles.','G17 G90 G16\nG81 X50. Y30. Z-5. R2. F100\nY150.\nY270.\nG80 G15'],
+['G17 / G18 / G19','Plane select XY / ZX / YZ','G17   G18   G19','Sets the plane for arcs, cutter comp and drilling cycles. G17 is the milling default.','G18 G02 X20. Z-10. I10. K0. F200.'],
+['G20 / G21','Inch / metric input','G20   G21','Sets units. Put it alone at the program start, never change mid-program.','G21 (mm)'],
+['G28','Return to reference point','G91 G28 Z0.   (via intermediate point)','Goes to machine home through the point given. With G91 and 0 it goes straight up from the current position. Cancel tool length after this, not before.','G91 G28 Z0.\nG49\nG28 Y0.'],
+['G30','Return to 2nd reference','G91 G30 P2 Z0.','Goes to the 2nd reference point, the tool change position on many machines.','G91 G30 Z0.\nM06 T05'],
+['G31','Skip function','G31 Z_ F_','Moves until a skip signal (probe touch) stops the axis. Used in probing macros.','G31 Z-20. F100.'],
+['G40','Cutter compensation cancel','G40 G01 X_ Y_','Cancels G41/G42. Cancel on a linear move off the part.','G40 G01 X-10. Y-10.'],
+['G41','Cutter compensation left','G41 D_ G01 X_ Y_ F_','Offsets the tool to the left of the path by the radius in D. Climb milling on an outside contour. Start on a linear lead-in longer than the tool radius.','G41 D12 G01 X10. Y5. F300.'],
+['G42','Cutter compensation right','G42 D_ G01 X_ Y_ F_','Offsets the tool to the right of the path (conventional milling on an outside contour).','G42 D12 G01 X10. Y5. F300.'],
+['G43','Tool length compensation +','G43 H_ Z_','Applies the tool length from offset H. Always give a Z move in the same block, well above the part.','G0 G90 G54 X0. Y0. S3000 M03\nG43 H01 Z50. M08'],
+['G44','Tool length compensation −','G44 H_ Z_','Subtracts the H value. Rarely used.','G44 H02 Z50.'],
+['G49','Tool length compensation cancel','G49','Cancels G43/G44. Use it after Z is at home (G28), never with the tool near the part.','G91 G28 Z0.\nG49'],
+['G50 / G51','Scaling cancel / on','G51 X_ Y_ Z_ P_   …   G50','Scales the program about a centre by factor P (option).','G51 X0. Y0. P0.5\n…\nG50'],
+['G50.1 / G51.1','Programmable mirror cancel / on','G51.1 X_ Y_   …   G50.1 X0 Y0','Mirrors the path about the given axis line. Arc and comp directions flip automatically.','G51.1 X0.\nM98 P1000\nG50.1 X0.'],
+['G52','Local coordinate system','G52 X_ Y_ Z_   …   G52 X0 Y0 Z0','Shifts the zero inside the active work offset, e.g. for several features or parts.','G52 X100. Y0.\nM98 P2000\nG52 X0. Y0.'],
+['G53','Machine coordinate move','G53 G90 X_ Y_ Z_','One-shot move in machine coordinates, ignoring work offsets.','G53 G90 Z0.\nG53 X-400. Y0.'],
+['G54–G59','Work offsets 1–6','G54   …   G59','Selects the work zero set on the machine.','G90 G54 G00 X0. Y0.'],
+['G54.1 P_','Additional work offsets','G54.1 P1 … P48','48 extra work offsets (P300 with option). Same use as G54.','G54.1 P5 G00 X0. Y0.'],
+['G61 / G64','Exact stop mode / cutting mode','G61   …   G64','G61 stops at every block end (sharp corners, slow). G64 is normal continuous cutting.','G61\nG01 X50. Y50.\nG64'],
+['G65','Macro call (one-shot)','G65 P_ A_ B_ …','Calls macro O_ once and passes arguments (A→#1, B→#2 …).','G65 P9810 X100. Y50. F2000.'],
+['G66 / G67','Modal macro call / cancel','G66 P_ …   G67','Calls the macro after every move until G67.','G66 P9100 Z-5. R2.\nX10. Y10.\nX20. Y10.\nG67'],
+['G68 / G69','Coordinate rotation on / off','G68 X_ Y_ R_   …   G69','Rotates the program by R degrees about X/Y.','G68 X0. Y0. R30.\nM98 P3000\nG69'],
+['G05.1 Q1','AI contour control (look-ahead)','G05.1 Q1   …   G05.1 Q0','High-speed look-ahead for small-segment 3D paths. Option.','G05.1 Q1\n(3D finishing)\nG05.1 Q0'],
+['G73','High-speed peck drilling','G73 X_ Y_ Z_ R_ Q_ F_','Pecks by Q and backs off a small amount (parameter) to break chips. Faster than G83.','G73 X0. Y0. Z-20. R2. Q2. F120.'],
+['G74','Left-hand tapping','G74 X_ Y_ Z_ R_ P_ F_','Left-hand tap. Spindle must run M04. F = S × pitch.','M04 S300\nG74 X0. Y0. Z-15. R5. F300.'],
+['G76','Fine boring','G76 X_ Y_ Z_ R_ Q_ P_ F_','Bores, orients the spindle, shifts the tool off the wall by Q, then rapids out. No retract mark.','G76 X0. Y0. Z-25. R2. Q0.2 P500 F80.'],
+['G80','Canned cycle cancel','G80','Ends any drilling cycle.','G80'],
+['G81','Drilling / spot','G81 X_ Y_ Z_ R_ F_','Feed to Z, rapid out. Spot drilling and short holes.','G98 G81 X10. Y10. Z-3. R2. F150.\nX20.\nG80'],
+['G82','Drilling with dwell','G82 X_ Y_ Z_ R_ P_ F_','Like G81 with a dwell P (ms) at the bottom. Counterbores, spot faces, chamfers.','G82 X0. Y0. Z-2. R2. P300 F100.'],
+['G83','Peck drilling (full retract)','G83 X_ Y_ Z_ R_ Q_ F_','Pecks by Q and retracts to R each time to clear chips. Deep holes.','G83 X0. Y0. Z-40. R2. Q3. F100.'],
+['G84','Tapping (right-hand)','M29 S_\nG84 X_ Y_ Z_ R_ F_','Right-hand tap. With M29 it is rigid tapping: F must be exactly S × pitch (G94).','M29 S500\nG84 X0. Y0. Z-15. R5. F400. (M5×0.8)\nG80'],
+['G85','Boring, feed out','G85 X_ Y_ Z_ R_ F_','Feeds in and out. Reaming and boring.','G85 X0. Y0. Z-20. R2. F60.'],
+['G86','Boring, spindle stop, rapid out','G86 X_ Y_ Z_ R_ F_','Spindle stops at the bottom then rapids out (leaves a mark).','G86 X0. Y0. Z-20. R2. F60.'],
+['G87','Back boring','G87 X_ Y_ Z_ R_ Q_ P_ F_','Orients, shifts by Q, goes down through the hole, then bores upward. Needs a back-boring tool.','G87 X0. Y0. Z-30. R-10. Q2. P500 F50.'],
+['G88','Boring, dwell, manual retract','G88 X_ Y_ Z_ R_ P_ F_','Dwells, stops spindle and waits for manual retract.','G88 X0. Y0. Z-20. R2. P1000 F60.'],
+['G89','Boring with dwell, feed out','G89 X_ Y_ Z_ R_ P_ F_','Like G85 with a dwell at the bottom. Blind bores with a flat floor.','G89 X0. Y0. Z-20. R2. P500 F60.'],
+['G90 / G91','Absolute / incremental','G90   G91','G90 = coordinates from work zero. G91 = distance from current position.','G90 G01 X50.\nG91 G01 X10. (moves +10)'],
+['G92','Set work coordinate (old style)','G92 X_ Y_ Z_','Sets the current position as given coordinates. Avoid: use G54–G59 instead.','G92 X0. Y0. Z100.'],
+['G94 / G95','Feed per minute / per revolution','G94   G95','G94 = F in mm/min (milling default). G95 = F in mm/rev.','G94 G01 X50. F500.'],
+['G98 / G99','Cycle return to initial / R level','G98   G99','After each hole, G98 returns to the start Z (clears clamps), G99 to the R plane (faster).','G98 G81 X0. Y0. Z-5. R2. F150.'],
+['M00','Program stop','M00','Stops unconditionally. Press Cycle Start to continue. Checks, chip clearing, part flip.','M00 (CHECK DIA 10H7)'],
+['M01','Optional stop','M01','Stops only when Optional Stop is on. Usually after each tool.','G91 G28 Z0.\nM01'],
+['M02','Program end','M02','Ends the program without rewinding.','M02'],
+['M03 / M04 / M05','Spindle CW / CCW / stop','S_ M03','Starts the spindle clockwise, counter-clockwise, or stops it.','S3000 M03\nM05'],
+['M06','Tool change','T_ M06','Changes to tool T. Most machines retract Z automatically, but program G91 G28 Z0 first.','T05 M06'],
+['M07 / M08 / M09','Mist / flood coolant / off','M08   M09','Coolant on and off. Through-spindle coolant is usually another M (e.g. M88), machine dependent.','G43 H05 Z50. M08\nM09'],
+['M19','Spindle orientation','M19','Stops the spindle at a fixed angle (tool change, boring, probing).','M19'],
+['M29','Rigid tapping mode','M29 S_','Syncs spindle and Z for G84/G74. Put directly before the tap cycle.','M29 S600\nG84 Z-12. R5. F420.'],
+['M30','Program end and rewind','M30','Ends the program and goes back to the start.','M30\n%'],
+['M98','Subprogram call','M98 P_ L_   (or M98 P0021000)','Calls O_ ; L or the leading digits = repeat count.','M98 P1000 L3'],
+['M99','Subprogram end / loop','M99','Returns from a subprogram. In a main program it loops to the start.','M99'],
+['M48 / M49','Override enable / disable','M48   M49','Locks or unlocks feed and spindle overrides (tapping, threading). Machine dependent.','M49\nG84 …\nM48']
+],
+turn:[
+['G00','Rapid positioning','G00 X_ Z_   (or U_ W_)','Rapid move. X is diameter. U/W are incremental X/Z.','G00 X52. Z2.'],
+['G01','Linear interpolation','G01 X_ Z_ F_','Straight cut. F in mm/rev under G99. Chamfers with C_ and corners with R_ on most controls.','G01 Z-30. F0.2\nG01 X40. Z-35. F0.15'],
+['G02 / G03','Circular CW / CCW','G02 X_ Z_ R_ F_   or   I_ K_','Arc in the ZX plane. Direction depends on turret side (front or rear); check with a graphic.','G03 X30. Z-15. R15. F0.12'],
+['G04','Dwell','G04 X_ / U_ (s)   or   P_ (ms)','Pause, e.g. at the bottom of a groove to clean it.','G04 U0.5\nG04 P500'],
+['G10','Programmable data input','G10 P_ X_ Z_ R_ Q_','Writes tool offsets (P = offset number, R = nose radius, Q = tip).','G10 P3 X-120.5 Z-45.2 R0.4 Q3'],
+['G18','ZX plane','G18','Default plane on a lathe. Needed for arcs and nose radius comp.','G18'],
+['G20 / G21','Inch / metric','G20   G21','Units. Start of program only.','G21'],
+['G28','Return to reference','G28 U0. W0.','U0 W0 = go home straight from the current point. Use U0 first, then W0, if a tailstock or long part is near.','G28 U0.\nG28 W0.'],
+['G30','2nd reference return','G30 U0. W0.','Goes to the 2nd reference (safe tool change position on many lathes).','G30 U0. W0.'],
+['G32','Thread cutting (single pass)','G32 Z_ F_ (F = lead)','One threading pass synced to the spindle. You write every pass yourself. Usually use G92 or G76 instead.','G00 X11.4 Z5.\nG32 Z-20. F1.5'],
+['G40 / G41 / G42','Nose radius comp cancel / left / right','G42 G01 X_ Z_ F_','Compensates the insert nose radius on tapers and arcs. Needs R and tip number T in the offset. OD turning toward the chuck is usually G42.','G42 G00 X40. Z2.\nG01 Z-20. F0.2\nG40 G00 X52.'],
+['G50','Max spindle speed / coordinate set','G50 S_   (max rpm)\nG50 X_ Z_ (old style)','With G96, G50 S limits rpm so small diameters do not over-speed. Always give it before G96.','G50 S2500\nG96 S180 M03'],
+['G53','Machine coordinate move','G53 X_ Z_','One-shot move in machine coordinates.','G53 X0. Z0.'],
+['G54–G59','Work offsets','G54   …   G59','Selects the work zero (main and sub spindle often use different ones).','G54'],
+['G65','Macro call','G65 P_ A_ B_','Calls a custom macro with arguments.','G65 P9000 A10. B2.'],
+['G70','Finishing cycle','G70 P_ Q_','Finishes the profile defined between N(P) and N(Q) after G71/G72/G73. Uses F and S from the profile blocks.','G70 P100 Q200'],
+['G71','OD/ID rough turning cycle','G71 U(depth) R(retract)\nG71 P_ Q_ U(X stock) W(Z stock) F_','Roughs along Z in passes of U per side. Profile between N(P) and N(Q). U+ for OD, U− for ID.','G71 U2. R0.5\nG71 P100 Q200 U0.4 W0.1 F0.25\nN100 G00 X20.\nG01 Z-20.\nX40. Z-30.\nN200 X52.'],
+['G72','Face rough cycle','G72 W(depth) R(retract)\nG72 P_ Q_ U_ W_ F_','Like G71 but cuts along X (facing passes). For short large-diameter parts.','G72 W1.5 R0.5\nG72 P100 Q200 U0.2 W0.2 F0.25'],
+['G73','Pattern repeating cycle','G73 U(X relief) W(Z relief) R(passes)\nG73 P_ Q_ U_ W_ F_','Repeats the profile offset step by step. For castings and forgings that already have the shape.','G73 U3. W2. R3\nG73 P100 Q200 U0.4 W0.1 F0.2'],
+['G74','Face peck drilling / face grooving','G74 R(retract)\nG74 X_ Z_ P_ Q(peck µm) F_','Peck drilling on centre (X0) or face grooving. Q in µm, no decimal.','G74 R1.\nG74 Z-40. Q3000 F0.12'],
+['G75','OD/ID grooving / cut-off','G75 R(retract)\nG75 X_ Z_ P(X peck µm) Q(Z step µm) F_','Pecks in X to break chips. Also used for parting off.','G75 R0.5\nG75 X30. Z-20. P2000 Q2500 F0.08'],
+['G76','Multi-pass threading cycle','G76 P(mm rr aa) Q(min cut µm) R(finish)\nG76 X(minor) Z_ R(taper) P(height µm) Q(1st cut µm) F(lead)','Full threading cycle. P020060 = 2 spring passes, 0 chamfer, 60° angle.','(M12×1.5 OD)\nG76 P020060 Q100 R0.05\nG76 X10.16 Z-20. P920 Q300 F1.5'],
+['G90','OD/ID turning cycle','G90 X_ Z_ F_   (R_ = taper)','One rough pass box cycle. Repeat X for more passes.','G90 X45. Z-30. F0.25\nX40.\nX35.'],
+['G92','Thread cutting cycle','G92 X_ Z_ F(lead)','One threading pass per block; give the next X on each line.','G92 X11.4 Z-20. F1.5\nX11.\nX10.7\nX10.4\nX10.2\nX10.16'],
+['G94','Face turning cycle','G94 X_ Z_ F_','Box cycle for facing passes. Repeat Z for more passes.','G94 X0. Z-1. F0.2\nZ-2.'],
+['G96','Constant surface speed','G50 S_\nG96 S(Vc m/min) M03','Keeps Vc constant as the diameter changes. Always limit rpm with G50 first.','G50 S3000\nG96 S200 M03'],
+['G97','Constant rpm','G97 S(rpm) M03','Fixed rpm. Use for drilling on centre, threading and cut-off near X0.','G97 S1200 M03'],
+['G98 / G99','Feed per minute / per revolution','G98   G99','G99 = F in mm/rev (lathe default). G98 = mm/min (live tooling, bar feeder moves).','G99 G01 Z-20. F0.2'],
+['G83 / G87','Live tool drilling face / side','G83 X_ C_ Z_ R_ Q_ F_\nG87 Z_ C_ X_ R_ Q_ F_','Driven-tool drilling on the face (G83, along Z) or side (G87, along X) with C axis. Needs live tooling; M-codes for the driven spindle are machine dependent.','G98 G83 X40. C0. Z-10. R2. Q2000 F100\nC90.\nG80'],
+['G84 / G88','Live tool tapping face / side','G84 X_ C_ Z_ R_ F_\nG88 Z_ C_ X_ R_ F_','Driven-tool tapping, F = driven rpm × pitch under G98.','G84 X40. C0. Z-8. R3. F400.'],
+['M00 / M01','Stop / optional stop','M00   M01','Program stop / stop when Optional Stop is on.','M01'],
+['M02 / M30','End / end and rewind','M02   M30','End of program. M30 rewinds.','M30'],
+['M03 / M04 / M05','Spindle CW / CCW / stop','G97 S_ M03','Main spindle direction. Check the insert orientation.','G97 S1000 M03\nM05'],
+['M08 / M09','Coolant on / off','M08   M09','Flood coolant.','M08'],
+['M10 / M11','Chuck clamp / unclamp','M10   M11','Chuck open/close. Number varies by machine (e.g. M68/M69).','M11\nM10'],
+['M19','Spindle orientation','M19','Stops the spindle at a fixed angle (C-axis setups, loading).','M19'],
+['M23 / M24','Thread chamfer on / off','M23   M24','Pull-out chamfer at the end of G92/G76. Machine dependent.','M23\nG92 X11.4 Z-20. F1.5'],
+['M41–M44','Gear range','M41 … M44','Low/high gear for torque or speed. Machine dependent.','M41 (low gear)'],
+['M98 / M99','Subprogram call / return','M98 P_   M99','Call O_ and return.','M98 P2000\nM99']
+]};
+
 const M={
  mill:{fields:[
    ['D','Tool diameter D (mm)',10],['Z','Flutes Z',4],
@@ -163,6 +295,9 @@ let res={};
 function render(){
   const m=st.mode;
   document.querySelectorAll('.tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.m===m));
+  const isG=m==='gcode';$('calcView').hidden=isG;$('gView').hidden=!isG;
+  if(isG){renderG();try{localStorage.setItem('cdcTab','gcode')}catch(e){}return}
+  try{localStorage.setItem('cdcTab',m)}catch(e){}
   $('fields').innerHTML=M[m].fields.map(([k,l])=>`<div class="f${k==='L'||(m==='drill'&&k==='P')?' full':''}" id="w-${k}" data-full="${k==='L'||(m==='drill'&&k==='P')?1:0}"><label for="i-${k}">${l}</label><input id="i-${k}" data-k="${k}" type="text" inputmode="decimal"></div>`).join('');
   const showR=m!=='drill';
   $('rTitle').hidden=!showR;$('rough').hidden=!showR;
@@ -277,6 +412,19 @@ function rough(){
   $('qT').innerHTML=tgt;$('qNote').textContent=note;
 }
 
+let gm='mill';
+const esc=t=>String(t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function renderG(){
+  $('g-mill').setAttribute('aria-pressed',gm==='mill');$('g-turn').setAttribute('aria-pressed',gm==='turn');
+  const q=$('gq').value.trim().toLowerCase();
+  const list=GC[gm].filter(r=>!q||(r[0]+' '+r[1]+' '+r[3]).toLowerCase().includes(q));
+  const item=r=>`<details><summary><b>${esc(r[0])}</b><span>${esc(r[1])}</span></summary><div class="gb"><div class="lab">Format</div><pre>${esc(r[2])}</pre><div class="lab">Use</div><p>${esc(r[3])}</p><div class="lab">Example</div><pre>${esc(r[4])}</pre></div></details>`;
+  const g=list.filter(r=>r[0][0]==='G'),mm=list.filter(r=>r[0][0]==='M');
+  $('gList').innerHTML=(g.length?'<h3>G-codes</h3>'+g.map(item).join(''):'')+(mm.length?'<h3>M-codes</h3>'+mm.map(item).join(''):'')||'<p class="gempty">No code matches.</p>';
+}
+$('g-mill').addEventListener('click',()=>{gm='mill';renderG()});
+$('g-turn').addEventListener('click',()=>{gm='turn';renderG()});
+$('gq').addEventListener('input',renderG);
 $('fields').addEventListener('input',e=>{const k=e.target.dataset.k;if(!k)return;st.v[st.mode][k]=e.target.value;calc(k)});
 $('rFields').addEventListener('input',e=>{const k=e.target.dataset.q;if(!k)return;st.rf[st.mode][k]=e.target.value;calc(null)});
 $('rFields').addEventListener('change',e=>{const k=e.target.dataset.q;if(!k)return;st.rf[st.mode][k]=e.target.value;calc(null)});
