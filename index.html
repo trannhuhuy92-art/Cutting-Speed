@@ -188,19 +188,26 @@ function calc(edited){
   if(edited==='Vc'||edited==='n')st.sm[m]=edited;
   if(edited==='fz'||edited==='f'||edited==='Vf')st.fm[m]=edited==='Vf'?'Vf':'f';
   const D=num(v.D),Z=m==='mill'?Math.max(1,num(v.Z)):1;
-  const tap=m==='drill'&&num(v.P)>0;
-  if(tap){v.f=num(v.P);st.fm[m]='f'}
+  const P=num(v.P),tap=m==='drill'&&P>0;
+  // tapping: f is locked to pitch P; F and S drive each other (F = S x P)
+  if(tap){
+    if(edited==='Vf')st.tm='Vf';else if(edited==='Vc'||edited==='n'||edited==='D'||edited==='P')st.tm='S';
+    if(edited!=='f')v.f=P;
+  }
+  const tapF=tap&&st.tm==='Vf';
   let n,Vc;
-  if(st.sm[m]==='Vc'){Vc=num(v.Vc);n=D>0?Vc*1000/(PI*D):0;v.n=n}else{n=num(v.n);Vc=PI*D*n/1000;v.Vc=Vc}
+  if(tapF){n=num(v.Vf)/P;v.n=n;Vc=PI*D*n/1000;v.Vc=Vc}
+  else if(st.sm[m]==='Vc'){Vc=num(v.Vc);n=D>0?Vc*1000/(PI*D):0;v.n=n}else{n=num(v.n);Vc=PI*D*n/1000;v.Vc=Vc}
   const fk=m==='mill'?'fz':'f';
   let fv=num(v[fk]),Vf;
-  if(st.fm[m]==='f'){Vf=n*fv*Z;v.Vf=Vf}else{Vf=num(v.Vf);fv=n>0?Vf/(n*Z):0;v[fk]=fv}
+  if(tap){fv=P;Vf=tapF?num(v.Vf):n*P;v.Vf=Vf}
+  else if(st.fm[m]==='f'){Vf=n*fv*Z;v.Vf=Vf}else{Vf=num(v.Vf);fv=n>0?Vf/(n*Z):0;v[fk]=fv}
+  const tapBadF=tap&&Math.abs(num(v.f)-P)>1e-9;
   const dec={D:3,Z:0,Vc:1,n:0,fz:4,f:4,Vf:1,ap:2,ae:2,L:2,P:3,nmax:0};
   M[m].fields.forEach(([k])=>{const el=$('i-'+k);if(!el)return;
-    const calcd=(k==='n'&&st.sm[m]==='Vc')||(k==='Vc'&&st.sm[m]==='n')||(k==='Vf'&&st.fm[m]==='f')||(k===fk&&st.fm[m]==='Vf')||(tap&&k==='f');
+    const calcd=tap?((k==='Vf'&&!tapF)||(tapF&&(k==='n'||k==='Vc'))||(!tapF&&k==='n'&&st.sm[m]==='Vc')||(!tapF&&k==='Vc'&&st.sm[m]==='n')||(k==='f'&&!tapBadF)):((k==='n'&&st.sm[m]==='Vc')||(k==='Vc'&&st.sm[m]==='n')||(k==='Vf'&&st.fm[m]==='f')||(k===fk&&st.fm[m]==='Vf'));
     const isMaster=['Vc','n','fz','f','Vf'].includes(k)&&!calcd;
     const w=$('w-'+k);w.className='f'+(w.dataset.full==='1'?' full':'')+(calcd?' calc':'')+(isMaster?' master':'');
-    el.readOnly=tap&&k==='f';
     if(k!==edited)el.value=typeof v[k]==='number'?(calcd?fmt(v[k],dec[k]):String(v[k])):(v[k]??'');
   });
   const S=Math.round(n),warn=[],out=[];
@@ -220,9 +227,9 @@ function calc(edited){
   if(S>limS())warn.push(`S ${S} exceeds machine limit ${limS()} rpm.`);
   if(m!=='turn'&&Vf>limF())warn.push(`F ${Math.round(Vf)} exceeds machine limit ${limF()} mm/min.`);
   if(D<=0)warn.push('Enter a diameter.');
-  if(tap)warn.push(`Tapping: F must equal S × P = ${S} × ${fmt(num(v.P),3)}. Do not set F separately.`);
+  if(tapBadF)warn.push(`Tapping error: f must equal thread pitch P = ${fmt(P,3)} mm/rev (you entered ${v.f}). F is still calculated as S × P.`);
   $('warn').innerHTML=warn.map(w=>`<li>${w}</li>`).join('');
-  $('slab').classList.toggle('bad',warn.some(w=>w.includes('exceeds')));
+  $('slab').classList.toggle('bad',warn.some(w=>w.includes('exceeds')||w.includes('Tapping error')));
   const ap=num(v.ap),ae=num(v.ae),L=num(v.L);
   if(m==='mill'){out.push(['Feed per rev',(fmt(fv*Z,3)||0)+' mm/rev']);if(ap>0&&ae>0)out.push(['Metal removal rate Q',fmt(ap*ae*Vf/1000,1)+' cm³/min']);if(ae>0&&D>0)out.push(['ae / D',fmt(ae/D*100,0)+' %'])}
   if(m==='turn'){if(ap>0)out.push(['Metal removal rate Q',fmt(Vc*ap*fv,1)+' cm³/min']);if(L>0&&Vf>0)out.push(['Time per pass',fmt(L/Vf*60,1)+' s'])}
